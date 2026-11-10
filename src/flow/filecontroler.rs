@@ -21,6 +21,12 @@ use millegrilles_common_rust::v3::models::ErrorMessage;
 use std::collections::{HashMap, HashSet};
 use millegrilles_common_rust::tokio_stream::StreamExt;
 
+/// Number of days to wait before deleting unclaimed files
+const CONST_DAYS_UNCLAIM_EXPIRED: i64 = 21;
+
+/// Number of files to delete per maintenance run
+const CONST_FILE_DELETE_RUN_COUNT: i64 = 500;
+
 pub async fn process_filecontroler_events<M>(
     mongo: &M,
     outbound: &MessageOutboundFacade,
@@ -809,10 +815,13 @@ pub async fn maintain_unclaimed_fuuids<M>(
     collection_fuuids.update_many(filtre, ops).await?;
 
     // Identify unclaim_check that are old enough to get triggered
-    let unclaim_ready = now - Duration::days(21);
+    let unclaim_ready = now - Duration::days(CONST_DAYS_UNCLAIM_EXPIRED);
     // let unclaim_ready = now - Duration::from_secs(120);
     let filtre = doc!{FIELD_UNCLAIM_CHECK_DATE: {"$lt": &unclaim_ready}};
-    let mut cursor = collection_fuuids.find(filtre.clone()).await?;
+    let mut cursor = collection_fuuids
+        .find(filtre.clone())
+        .limit(CONST_FILE_DELETE_RUN_COUNT)
+        .await?;
     while cursor.advance().await? {
         let row = match cursor.deserialize_current() {
             Ok(inner) => inner,
