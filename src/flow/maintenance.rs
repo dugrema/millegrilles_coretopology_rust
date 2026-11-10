@@ -33,6 +33,8 @@ pub async fn process_ticker_job<M>(
     let minute = trigger_value.get_date().minute();
     let day = trigger_value.get_date().weekday();
 
+    let is_dev = config.get_configuration_instance().dev;
+
     debug!("ticker_job_ca for h:{} m:{}",hour,minute);
 
     // Emit domain presence
@@ -40,7 +42,7 @@ pub async fn process_ticker_job<M>(
         warn!("Error emitting domain presence: {}", e);
     }
 
-    if minute % 5 == 1
+    if minute % 5 == 1 || is_dev
     {
         debug!("CoreTopology Produire fiche publique");
         if let Err(e) = produire_fiche_publique(mongo, config, chiffrage, outbound).await {
@@ -50,7 +52,7 @@ pub async fn process_ticker_job<M>(
 
 
     // Check every 3 minutes if claims/visits can be processed (low impact if no work).
-    if minute % 3 == 2
+    if minute % 3 == 2 || is_dev
     {
         debug!("CoreTopology regenerate_filehosting_fuuids");
         if let Err(e) = regenerate_filehosting_fuuids(mongo, outbound).await {
@@ -59,7 +61,7 @@ pub async fn process_ticker_job<M>(
     }
 
     // Maintain file transfers between filehosts
-    if minute % 15 == 6
+    if minute % 15 == 6 || is_dev
     {
         debug!("CoreTopology entretien_transfert_fichiers");
         if let Err(e) = entretien_transfert_fichiers(mongo, outbound).await {
@@ -67,7 +69,7 @@ pub async fn process_ticker_job<M>(
         }
     }
 
-    if hour % 4 == 0 && minute == 29
+    if hour % 4 == 0 && minute == 29 || is_dev
     // if minutes == 29
     {
         debug!("CoreTopology maintain_unclaimed_fuuids");
@@ -81,7 +83,8 @@ pub async fn process_ticker_job<M>(
         }
     }
 
-    if minute % 30 == 4 {
+    if minute % 30 == 4 || is_dev
+    {
         // {
         // Run complete backup once a week on Sunday at 7:04 UTC.
         // This concatenates all incremental files and rotates backup files. May produce final file.
@@ -113,7 +116,8 @@ pub async fn process_ticker_job<M>(
     }
 
     // Additional file upload task in case backups keep failing.
-    if minute == 13 && hour % 8 == 1 {
+    if minute == 13 && hour % 8 == 1 || is_dev
+    {
         // {
         if let Err(e) = backup.transfer_backup_files_to_filehost(DOMAIN_NAME).await {
             error!("Error uploading backup files to filehost: {}", e);

@@ -8,7 +8,7 @@ use millegrilles_common_rust::certificats::VerificateurPermissions;
 use millegrilles_common_rust::chrono::{DateTime, Duration, Utc};
 use millegrilles_common_rust::constantes::*;
 use millegrilles_common_rust::error::Error as CommonError;
-use millegrilles_common_rust::generateur_messages::RoutageMessageAction;
+use millegrilles_common_rust::generateur_messages::{RoutageMessageAction, RoutingValidation};
 use millegrilles_common_rust::mongo_dao::{ChampIndex, IndexOptions, MongoDaoTyped};
 use millegrilles_common_rust::mongo_serde::option_chrono_04_datetime;
 use millegrilles_common_rust::mongodb::ClientSession;
@@ -844,6 +844,12 @@ pub async fn maintain_unclaimed_fuuids<M>(
                     fuuids: map,
                 };
                 let routage = RoutageMessageAction::builder("filecontroler", "deleteFiles", vec![Securite::L1Public])
+                    .validation(RoutingValidation {
+                        ignore: false,
+                        exchanges: None,
+                        domains: None,
+                        roles: Some(vec!["filecontroler".to_string()]),
+                    })
                     .build();
 
                 match outbound.send_command(routage, &request).await {
