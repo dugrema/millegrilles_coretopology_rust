@@ -67,7 +67,7 @@ pub async fn process_ticker_job<M>(
         }
     }
 
-    if hour % 8 == 0 && minute == 29
+    if hour % 4 == 0 && minute == 29
     // if minutes == 29
     {
         debug!("CoreTopology maintain_unclaimed_fuuids");
