@@ -69,8 +69,8 @@ pub async fn process_ticker_job<M>(
         }
     }
 
-    if hour % 4 == 0 && minute == 29 || is_dev
-    // if minutes == 29
+    // if hour % 4 == 0 && minute == 29 || is_dev
+    if minute == 29 || is_dev
     {
         debug!("CoreTopology maintain_unclaimed_fuuids");
         if let Err(e) = maintain_unclaimed_fuuids(mongo, outbound).await {
