@@ -10,7 +10,7 @@ db['CoreTopologie/filehostingFuuids'].countDocuments({"last_claim_date": {"$lt":
 
 db['FileManager/versionsFichiers'].countDocuments({tuuids: []});
 db['FileManager/versionsFichiers'].find({tuuids: []}).projection({"fuuid": 1});
-db['CoreTopologie/filehostingFuuids'].find({fuuid: 'zSEfXUEpDrhFRrJ8BpsQwMPkmm1bvrYiwwSWycdteguFXbxuWLVSBJ9Cu9M2RnDgzmNcpYRGFFQhY6aAEN79MaYbxVpBne'});
+db['CoreTopologie/filehostingFuuids'].find({fuuid: 'zSEfXUAEHg1Xj1MzComgs44Zzp9JKrEt8nzSRgu7WtWL5iZsBtdVprJvyr1TKise2v3soT5fqMXcaGwTjMBSnEBzBA2irA'});
 
 db['FileManager/versionsFichiers'].aggregate([
     { $match: { tuuids: [] } },

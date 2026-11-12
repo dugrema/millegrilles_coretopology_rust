@@ -798,26 +798,26 @@ pub async fn maintain_unclaimed_fuuids<M>(
     let claim_expired = now - Duration::days(7);
     let filtre = doc!{
         "$or": [
-            {FIELD_LAST_CLAIM_DATE: null},
-            {FIELD_LAST_CLAIM_DATE: {"$lt": &claim_expired}},
+            { FIELD_LAST_CLAIM_DATE: { "$exists": false } },
+            { FIELD_LAST_CLAIM_DATE: { "$lt": &claim_expired } },
         ],
-        FIELD_UNCLAIM_CHECK_DATE: null,
+        FIELD_UNCLAIM_CHECK_DATE: { "$exists": false },
     };
-    let ops = doc!{ "$currentDate": {FIELD_UNCLAIM_CHECK_DATE: true} };
+    let ops = doc!{ "$currentDate": { FIELD_UNCLAIM_CHECK_DATE: true } };
     collection_fuuids.update_many(filtre, ops).await?;
 
     // Unset the unclaim_check for claims that are current
     let filtre = doc!{
-        FIELD_LAST_CLAIM_DATE: {"$gte": &claim_expired},
-        FIELD_UNCLAIM_CHECK_DATE: {"$exists": true},
+        FIELD_LAST_CLAIM_DATE: { "$gte": &claim_expired },
+        FIELD_UNCLAIM_CHECK_DATE: { "$exists": true },
     };
-    let ops = doc!{ "$unset": {FIELD_UNCLAIM_CHECK_DATE: true} };
+    let ops = doc!{ "$unset": { FIELD_UNCLAIM_CHECK_DATE: true } };
     collection_fuuids.update_many(filtre, ops).await?;
 
     // Identify unclaim_check that are old enough to get triggered
     let unclaim_ready = now - Duration::days(CONST_DAYS_UNCLAIM_EXPIRED);
     // let unclaim_ready = now - Duration::from_secs(120);
-    let filtre = doc!{FIELD_UNCLAIM_CHECK_DATE: {"$lt": &unclaim_ready}};
+    let filtre = doc!{ FIELD_UNCLAIM_CHECK_DATE: { "$lt": &unclaim_ready } };
     let mut cursor = collection_fuuids
         .find(filtre.clone())
         .limit(CONST_FILE_DELETE_RUN_COUNT)
