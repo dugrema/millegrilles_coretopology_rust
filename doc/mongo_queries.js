@@ -9,8 +9,8 @@ db['CoreTopologie/filehostingFuuids'].countDocuments({"last_claim_date": {"$lt":
 // Set unclaim directly from the filemanager collection source data
 
 db['FileManager/versionsFichiers'].countDocuments({tuuids: []});
-db['FileManager/versionsFichiers'].find({tuuids: []});
-db['CoreTopologie/filehostingFuuids'].find({fuuid: 'zSEfXUCtwBDWJJ5DUqoN6gM9NEqtXVDXMis1o6BGCovu2CNyGi1WqUejeQfkt5aYdrKxPgE7gwXc4GUsnwhsGDUipfJQiY'});
+db['FileManager/versionsFichiers'].find({tuuids: []}).projection({"fuuid": 1});
+db['CoreTopologie/filehostingFuuids'].find({fuuid: 'zSEfXUEpDrhFRrJ8BpsQwMPkmm1bvrYiwwSWycdteguFXbxuWLVSBJ9Cu9M2RnDgzmNcpYRGFFQhY6aAEN79MaYbxVpBne'});
 
 db['FileManager/versionsFichiers'].aggregate([
     { $match: { tuuids: [] } },
@@ -31,3 +31,5 @@ db['FileManager/versionsFichiers'].aggregate([
         }
     }
 ]);
+
+db['CoreTopologie/filehostingFuuids'].updateMany({unclaim_check: {"$exists": 1}}, {"$unset": {last_claim_date: 1}});

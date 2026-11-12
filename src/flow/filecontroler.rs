@@ -7,11 +7,11 @@ use millegrilles_common_rust::bson::oid::ObjectId;
 use millegrilles_common_rust::certificats::VerificateurPermissions;
 use millegrilles_common_rust::chrono::{DateTime, Duration, Utc};
 use millegrilles_common_rust::constantes::*;
-use millegrilles_common_rust::error::Error as CommonError;
+use millegrilles_common_rust::error::{Error as CommonError, Error};
 use millegrilles_common_rust::generateur_messages::{RoutageMessageAction, RoutingValidation};
 use millegrilles_common_rust::mongo_dao::{ChampIndex, IndexOptions, MongoDaoTyped};
 use millegrilles_common_rust::mongo_serde::option_chrono_04_datetime;
-use millegrilles_common_rust::mongodb::ClientSession;
+use millegrilles_common_rust::mongodb::{ClientSession, Collection};
 use millegrilles_common_rust::mongodb::options::{Hint, UpdateOneModel, WriteModel};
 use millegrilles_common_rust::serde::{Deserialize, Serialize};
 use millegrilles_common_rust::tracing::{debug, error, info, warn};
@@ -25,7 +25,7 @@ use millegrilles_common_rust::tokio_stream::StreamExt;
 const CONST_DAYS_UNCLAIM_EXPIRED: i64 = 21;
 
 /// Number of files to delete per maintenance run
-const CONST_FILE_DELETE_RUN_COUNT: i64 = 500;
+const CONST_FILE_DELETE_RUN_COUNT: i64 = 1000;
 
 pub async fn process_filecontroler_events<M>(
     mongo: &M,
@@ -822,6 +822,14 @@ pub async fn maintain_unclaimed_fuuids<M>(
         .find(filtre.clone())
         .limit(CONST_FILE_DELETE_RUN_COUNT)
         .await?;
+
+    let mut request = RequestDeleteFiles {
+        fuuids: HashMap::new(),
+    };
+
+    const CONST_DELETE_BATCH_SIZE: usize = 20;
+    let mut fuuids_to_delete = Vec::with_capacity(CONST_DELETE_BATCH_SIZE);
+
     while cursor.advance().await? {
         let row = match cursor.deserialize_current() {
             Ok(inner) => inner,
@@ -830,83 +838,155 @@ pub async fn maintain_unclaimed_fuuids<M>(
                 continue
             }
         };
-        info!("Ready to remove fuuid {} from all filehosts: {:?}", row.fuuid, row.filehost);
-        let mut ready_to_delete = false;
-        if let Some(visits) = row.filehost {
+        if let Some(visits) = row.filehost.as_ref() {
             if visits.is_empty() {
                 // The file is not knwon to be on any filehost. The entry can be deleted.
-                ready_to_delete = true;
+                // ready_to_delete = true;
+                fuuids_to_delete.push(row.fuuid.clone());
             } else {
+                debug!("Ready to remove fuuid {} from all filehosts: {:?}", row.fuuid, visits);
                 let present_on_filehosts: Vec<String> = visits.keys().into_iter().map(|s| s.to_string()).collect();
-                let mut map = HashMap::new();
-                map.insert(row.fuuid.clone(), Some(present_on_filehosts));
-                let request = RequestDeleteFiles {
-                    fuuids: map,
-                };
-                let routage = RoutageMessageAction::builder("filecontroler", "deleteFiles", vec![Securite::L1Public])
-                    .validation(RoutingValidation {
-                        ignore: false,
-                        exchanges: None,
-                        domains: None,
-                        roles: Some(vec!["filecontroler".to_string()]),
-                    })
-                    .build();
+                request.fuuids.insert(row.fuuid.clone(), Some(present_on_filehosts));
 
-                match outbound.send_command(routage, &request).await {
-                    Ok(Some(response)) => {
-                        let response: ResponseDeleteFiles = response.message.deserialize()?;
-                        if response.ok == Some(true) {
-                            info!("maintain_unclaimed_fuuids File {} deleted from: {:?}", row.fuuid, response.fuuids);
-                            let present_on_filehosts: HashSet<&String> = HashSet::from_iter(visits.keys().into_iter());
-                            if let Some(fuuids) = response.fuuids {
-                                if let Some(Some(filehost_ids)) = fuuids.get(&row.fuuid) {
-                                    let confirmed_deleted: HashSet<&String> = HashSet::from_iter(filehost_ids.into_iter());
-                                    if confirmed_deleted.is_superset(&present_on_filehosts) {
-                                        info!("maintain_unclaimed_fuuids File {} deleted from all known filehosts", row.fuuid);
-                                        ready_to_delete = true;
-                                    } else {
-                                        if ! confirmed_deleted.is_empty() {
-                                            // Update the fuuids database with the partial deletion information.
-                                            let mut unsets = doc! {};
-                                            for filehost_id in confirmed_deleted {
-                                                unsets.insert(format!("filehost.{}", filehost_id), true);
-                                            }
-                                            let filtre = doc! {"fuuid": &row.fuuid};
-                                            let ops = doc! {"$unset": unsets};
-                                            debug!("maintain_unclaimed_fuuids Unset filtre: {:?}, ops: {:?}", filtre, ops);
-                                            collection_fuuids.update_one(filtre, ops).await?;
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            error!("maintain_unclaimed_fuuids Error deleting file {}: {:?}", row.fuuid, response.err);
-                        }
-                    },
-                    Err(e) => {
-                        error!("maintain_unclaimed_fuuids Error deleting file: {:?}", e);
-                    },
-                    _ => {
-                        error!("maintain_unclaimed_fuuids Error deleting file, invalid response message type");
+                if request.fuuids.len() >= CONST_DELETE_BATCH_SIZE {
+                    if let Some(deleted_files) = run_delete_fuuids_command(outbound, &request).await? {
+                        let fuuids_to_delete_batch = cleanup_after_file_delete(&collection_fuuids, &request, &deleted_files).await?;
+                        fuuids_to_delete.extend(fuuids_to_delete_batch);
+                    }
+
+                    // Reset the fuuids map in the request, files have been deleted
+                    request.fuuids.clear();
+
+                    if ! fuuids_to_delete.is_empty() {
+                        info!("Deleting complete from all filehosts, deleting from collection fuuids: {:?}", fuuids_to_delete);
+                        let filtre = doc!{"fuuid": {"$in": &fuuids_to_delete}};
+                        collection_fuuids.delete_many(filtre.clone()).await?;
+                        fuuids_to_delete.clear();
                     }
                 }
             }
         } else {
             // The file is not known to have ever been present on any filehosts. The entry can be deleted.
-            ready_to_delete = true;
+            // ready_to_delete = true;
+            fuuids_to_delete.push(row.fuuid.clone());
         }
+    }
 
-        if ready_to_delete {
-            info!("Deleting of fuuid {} complete from all filehosts, deleting from collection", row.fuuid);
-            let filtre = doc!{"fuuid": &row.fuuid};
-            collection_fuuids.delete_one(filtre.clone()).await?;
+    // Complete last batch
+    if request.fuuids.len() > 0 {
+        if let Some(deleted_files) = run_delete_fuuids_command(outbound, &request).await? {
+            let fuuids_to_delete_batch = cleanup_after_file_delete(&collection_fuuids, &request, &deleted_files).await?;
+            fuuids_to_delete.extend(fuuids_to_delete_batch);
         }
+    }
+
+    if ! fuuids_to_delete.is_empty() {
+        info!("Deleting complete from all filehosts, deleting from collection fuuids: {:?}", fuuids_to_delete);
+        let filtre = doc!{ "fuuid": { "$in": &fuuids_to_delete } };
+        collection_fuuids.delete_many(filtre.clone()).await?;
+        fuuids_to_delete.clear();
     }
 
     info!("maintain_unclaimed_fuuids DONE");
     Ok(())
 }
 
+async fn cleanup_after_file_delete(
+    collection_fuuids: &Collection<RowFilehostFuuid>,
+    request: &RequestDeleteFiles,
+    deleted_files: &HashMap<String, Option<Vec<String>>>
+) -> Result<Vec<String>, Error> {
+    let mut fuuids_to_delete = Vec::new();
+
+    for fuuid in request.fuuids.keys() {
+        if let Some(Some(filehost_ids)) = deleted_files.get(fuuid) {
+            // Extract from the delete request the list of filehosts this file is known to exist on
+            let present_on_filehosts: HashSet<&String> = match request.fuuids.get(fuuid).unwrap_or(&None).as_ref() {
+                Some(filehost_ids) => HashSet::from_iter(filehost_ids.into_iter()),
+                None => HashSet::new()
+            };
+
+            // Check if the file was deleted from all known filhosts or if this is just a partial delete
+            let confirmed_deleted: HashSet<&String> = HashSet::from_iter(filehost_ids.into_iter());
+            if confirmed_deleted.is_superset(&present_on_filehosts) {
+                info!("maintain_unclaimed_fuuids File {} deleted from all known filehosts", fuuid);
+                fuuids_to_delete.push(fuuid.to_string());
+            } else {
+                if !confirmed_deleted.is_empty() {
+                    // Update the fuuids database with the partial deletion information.
+                    let mut unsets = doc! {};
+                    for filehost_id in confirmed_deleted {
+                        unsets.insert(format!("filehost.{}", filehost_id), true);
+                    }
+                    let filtre = doc! {"fuuid": fuuid};
+                    let ops = doc! {"$unset": unsets};
+                    debug!("maintain_unclaimed_fuuids Unset filtre: {:?}, ops: {:?}", filtre, ops);
+                    collection_fuuids.update_one(filtre, ops).await?;
+                }
+            }
+        } else {
+            warn!("No confirmation received on deletion of fuuid {}: {:?}", fuuid, deleted_files.get(fuuid));
+        }
+    }
+
+    Ok(fuuids_to_delete)
+}
+
+async fn run_delete_fuuids_command(
+    outbound: &MessageOutboundFacade,
+    request: &RequestDeleteFiles,
+) -> Result<Option<HashMap<String, Option<Vec<String>>>>, Error> {
+    info!("Run delete command on fuuids {:?}", request.fuuids.keys());
+    let routage = RoutageMessageAction::builder("filecontroler", "deleteFiles", vec![Securite::L1Public])
+        .validation(RoutingValidation {
+            ignore: false,
+            exchanges: None,
+            domains: None,
+            roles: Some(vec!["filecontroler".to_string()]),
+        })
+        .build();
+
+    match outbound.send_command(routage, &request).await {
+        Ok(Some(response)) => {
+            let response: ResponseDeleteFiles = response.message.deserialize()?;
+            if response.ok == Some(true) {
+                info!("maintain_unclaimed_fuuids Deletion response: {:?}", response.fuuids);
+                // let present_on_filehosts: HashSet<&String> = HashSet::from_iter(visits.keys().into_iter());
+                return Ok(response.fuuids)
+                // if let Some(fuuids) = response.fuuids {
+                //     if let Some(Some(filehost_ids)) = fuuids.get(&row.fuuid) {
+                //         let confirmed_deleted: HashSet<&String> = HashSet::from_iter(filehost_ids.into_iter());
+                //         if confirmed_deleted.is_superset(&present_on_filehosts) {
+                //             info!("maintain_unclaimed_fuuids File {} deleted from all known filehosts", row.fuuid);
+                //             ready_to_delete = true;
+                //         } else {
+                //             if !confirmed_deleted.is_empty() {
+                //                 // Update the fuuids database with the partial deletion information.
+                //                 let mut unsets = doc! {};
+                //                 for filehost_id in confirmed_deleted {
+                //                     unsets.insert(format!("filehost.{}", filehost_id), true);
+                //                 }
+                //                 let filtre = doc! {"fuuid": &row.fuuid};
+                //                 let ops = doc! {"$unset": unsets};
+                //                 debug!("maintain_unclaimed_fuuids Unset filtre: {:?}, ops: {:?}", filtre, ops);
+                //                 collection_fuuids.update_one(filtre, ops).await?;
+                //             }
+                //         }
+                //     }
+                // }
+            } else {
+                error!("maintain_unclaimed_fuuids Error deleting files {:?}: {:?}", request.fuuids, response.err);
+            }
+        },
+        Err(e) => {
+            error!("maintain_unclaimed_fuuids Error deleting files: {:?}", e);
+        },
+        _ => {
+            error!("maintain_unclaimed_fuuids Error deleting files, invalid response message type");
+        }
+    }
+    Ok(None)
+}
 
 #[derive(Deserialize)]
 struct ObjectToArrayKeyStringValueDate {
