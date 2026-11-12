@@ -27,6 +27,9 @@ const CONST_DAYS_UNCLAIM_EXPIRED: i64 = 21;
 /// Number of files to delete per maintenance run
 const CONST_FILE_DELETE_RUN_COUNT: i64 = 1000;
 
+/// Number of files to send to filecontroler for phyiscal deletion (batching)
+const CONST_DELETE_BATCH_SIZE: usize = 20;
+
 pub async fn process_filecontroler_events<M>(
     mongo: &M,
     outbound: &MessageOutboundFacade,
@@ -827,7 +830,6 @@ pub async fn maintain_unclaimed_fuuids<M>(
         fuuids: HashMap::new(),
     };
 
-    const CONST_DELETE_BATCH_SIZE: usize = 20;
     let mut fuuids_to_delete = Vec::with_capacity(CONST_DELETE_BATCH_SIZE);
 
     while cursor.advance().await? {
