@@ -45,6 +45,7 @@ pub async fn process_command<M>(
             match action {
                 COMMAND_SET_FILEHOST_FOR_INSTANCE => set_filehost_for_instance(mongo, outbound, wrapper).await,
                 COMMANDE_SET_CLEID_BACKUP_DOMAINE => set_domain_backup_keyid(mongo, outbound, wrapper).await,
+                COMMANDE_SET_BACKUP_PUBLIC_KEY => set_backup_public_key(mongo, outbound, wrapper).await,
                 COMMANDE_CLAIM_AND_FILEHOST_VISITS_FOR_FUUIDS => claim_filehost_visits_for_fuuids(mongo, outbound, wrapper).await,
                 COMMANDE_FILEHOST_RESET_VISITS_CLAIMS => filehost_reset_visits_claims(mongo, outbound, wrapper).await,
                 COMMANDE_FILEHOST_RESET_TRANSFERS => filehost_reset_transfers(mongo, outbound, wrapper).await,
@@ -1289,4 +1290,116 @@ async fn delete_instance(
     }
 
     outbound.respond(wrapper.delivery_info, ErrorMessage::ok()).await
+}
+
+// ============================================================
+// Backup Public Key Distribution (PQC)
+// ============================================================
+
+async fn set_backup_public_key<M>(
+    mongo: &M,
+    outbound: &MessageOutboundFacade,
+    wrapper: MessageValidated,
+) -> Result<(), CommonError> where M: MongoDaoTyped {
+    // L3Protege - only admin/manager can upload backup keys
+    if !wrapper.certificate.verifier_exchanges(vec![Securite::L3Protege])? {
+        return outbound.respond(wrapper.delivery_info, ErrorMessage::err_code(403, "Access denied")).await
+    }
+
+    let command: CommandSetBackupPublicKey = wrapper.message.deserialize()?;
+
+    let collection = mongo.get_collection_typed::<crate::models::BackupPublicKeyRow>(
+        "backup_keys"
+    )?;
+
+    // If retire is true, mark the current active key as retired
+    if command.retire == Some(true) {
+        let now = Utc::now();
+        let result = collection.update_one(
+            doc! { "retired": null },
+            doc! { "$set": { "retired": now } }
+        ).await?;
+        debug!("set_backup_public_key Retired {} keys", result.modified_count);
+    }
+
+    // Parse activated timestamp (default to now)
+    let activated = match command.activated {
+        Some(ref ts) => {
+            DateTime::parse_from_rfc3339(ts)
+                .map(|dt| dt.with_timezone(&Utc))
+                .map_err(|e| CommonError::from(format!("Invalid activated timestamp: {}", e)))?
+        }
+        None => Utc::now(),
+    };
+
+    // Compute backupKeyId from the classical public key (§11.6.2)
+    // backupKeyId = base64url(first 16 bytes of BLAKE2s-256(pub_key_bytes))
+    let pub_key_bytes = millegrilles_common_rust::base64_url::decode(&command.pub_key_classical)
+        .map_err(|e| CommonError::from(format!("Invalid pub_key_classical base64: {}", e)))?;
+    
+    // backupKeyId = base64url(first 16 bytes of BLAKE2s-256(pubKeyClassical)) — §6.2.6/§11.6.2.
+    // BLAKE2s par choix (D-008) et base64url sans remplissage (22 caracteres), matching
+    // `calculer_backup_key_id` in millegrilles_cryptographie::cle_entree.
+    let hash = millegrilles_common_rust::millegrilles_cryptographie::hachages::hacher_bytes(&pub_key_bytes, millegrilles_common_rust::millegrilles_cryptographie::hachages::HachageCode::Blake2s256);
+    let backup_key_id = millegrilles_common_rust::base64_url::encode(&hash[0..16]);
+
+    // Check if this key already exists (by backup_key_id)
+    let existing = collection.find_one(doc! { "backup_key_id": &backup_key_id }).await?;
+    
+    if existing.is_some() {
+        // Key already exists, just confirm
+        debug!("set_backup_public_key Key {} already exists", backup_key_id);
+        return outbound.respond(wrapper.delivery_info, ErrorMessage::ok()).await
+    }
+
+    // Insert the new backup key document
+    let event = BackupPublicKeyUpdatedEvent {
+        backup_key_id: backup_key_id.clone(),
+        algo_classical: command.algo_classical.clone(),
+        algo_pq: command.algo_pq.clone(),
+    };
+    let backup_key_id = {
+        let key_row = crate::models::BackupPublicKeyRow {
+            algo_classical: command.algo_classical,
+            algo_pq: command.algo_pq,
+            pub_key_classical: command.pub_key_classical,
+            pub_key_pq: command.pub_key_pq,
+            backup_key_id,
+            activated,
+            retired: None,
+        };
+        let id = key_row.backup_key_id.clone();
+        collection.insert_one(key_row).await?;
+        id
+    };
+
+    debug!("set_backup_public_key Stored new backup key: {}", backup_key_id);
+    let routage = RoutageMessageAction::builder(
+        DOMAIN_NAME,
+        EVENEMENT_BACKUP_PUBLIC_KEY_UPDATED,
+        vec![Securite::L3Protege]
+    ).build();
+    if let Err(e) = outbound.emit_event(routage, &event).await {
+        warn!("set_backup_public_key Error emitting event: {:?}", e);
+    }
+
+    outbound.respond(wrapper.delivery_info, ErrorMessage::ok()).await
+}
+
+#[derive(Deserialize)]
+struct CommandSetBackupPublicKey {
+    pub algo_classical: String,
+    pub algo_pq: String,
+    pub pub_key_classical: String,
+    pub pub_key_pq: String,
+    pub activated: Option<String>,
+    #[serde(default)]
+    pub retire: Option<bool>,
+}
+
+#[derive(Clone, Serialize)]
+struct BackupPublicKeyUpdatedEvent {
+    pub backup_key_id: String,
+    pub algo_classical: String,
+    pub algo_pq: String,
 }

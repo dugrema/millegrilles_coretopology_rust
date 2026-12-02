@@ -43,6 +43,8 @@ pub async fn process_request<M>(
         REQUEST_SERVER_INSTANCES_V2 => request_server_instances(mongo, outbound, wrapper).await,
         REQUEST_SERVER_INSTANCE_CONFIGURATION => request_server_configuration(mongo, outbound, wrapper).await,
         REQUETE_GET_CLEID_BACKUP_DOMAINE => request_get_domain_backup_keyid(mongo, outbound, wrapper).await,
+        REQUETE_GET_BACKUP_PUBLIC_KEY => request_get_backup_public_key(mongo, outbound, wrapper).await,
+        REQUETE_LIST_BACKUP_PUBLIC_KEYS => request_list_backup_public_keys(mongo, outbound, wrapper).await,
         REQUETE_CONFIGURATION_FILEHOSTS => request_filehost_configuration(mongo, outbound, wrapper).await,
         REQUEST_FILEHOSTS_FOR_FUUIDS => request_filehosts_for_fuuid(mongo, outbound, wrapper).await,
         REQUETE_USERAPPS_DEPLOYEES_V2 => request_deployed_userapps_v2(mongo, outbound, wrapper).await,
@@ -806,4 +808,82 @@ async fn request_configuration_get_properties<M>(
 
     // Respond with transparent encryption. This will compress and encrypt the reply.
     outbound.respond_encrypted(wrapper.delivery_info, response, wrapper.certificate.as_ref()).await
+}
+
+// ============================================================
+// Backup Public Key Distribution (PQC)
+// ============================================================
+
+async fn request_get_backup_public_key<M>(
+    mongo: &M,
+    outbound: &MessageOutboundFacade,
+    wrapper: MessageValidated,
+) -> Result<(), CommonError> where M: MongoDaoTyped {
+    // L3Protege - only authorized domains can get the active backup key
+    if !wrapper.certificate.verifier_exchanges(vec![Securite::L3Protege])? {
+        return outbound.respond(wrapper.delivery_info, ErrorMessage::err_code(403, "Access denied")).await
+    }
+
+    let collection = mongo.get_collection_typed::<crate::models::BackupPublicKeyRow>(
+        "backup_keys"
+    )?;
+
+    // Find the active (non-retired) backup key. A null match covers both
+    // "retired: null" (rows serialized with the Option field) and missing.
+    let key = collection.find_one(doc! {
+        "retired": null,
+    }).sort(doc!{"activated": -1}).await?;
+
+    match key {
+        Some(row) => {
+            let response = crate::models::ResponseBackupPublicKey {
+                ok: true,
+                backup_key_id: row.backup_key_id,
+                algo_classical: row.algo_classical,
+                algo_pq: row.algo_pq,
+                pub_key_classical: row.pub_key_classical,
+                pub_key_pq: row.pub_key_pq,
+                activated: row.activated.to_rfc3339(),
+                retired: row.retired.map(|r| r.to_rfc3339()),
+            };
+            outbound.respond(wrapper.delivery_info, response).await
+        }
+        None => {
+            outbound.respond(wrapper.delivery_info, ErrorMessage::err_code(404, "No backup public key found")).await
+        }
+    }
+}
+
+async fn request_list_backup_public_keys<M>(
+    mongo: &M,
+    outbound: &MessageOutboundFacade,
+    wrapper: MessageValidated,
+) -> Result<(), CommonError> where M: MongoDaoTyped {
+    // L1Public - anyone can list backup keys (but not read the private keys)
+    if !wrapper.certificate.verifier_exchanges(vec![Securite::L1Public])? {
+        return outbound.respond(wrapper.delivery_info, ErrorMessage::err_code(403, "Access denied")).await
+    }
+
+    let collection = mongo.get_collection_typed::<crate::models::BackupPublicKeyRow>(
+        "backup_keys"
+    )?;
+
+    let mut cursor = collection.find(doc!{}).sort(doc!{"activated": -1}).await?;
+    let mut keys = Vec::new();
+    while let Some(row) = cursor.next().await {
+        let row = row?;
+        keys.push(crate::models::ListBackupPublicKeyItem {
+            backup_key_id: row.backup_key_id,
+            algo_classical: row.algo_classical,
+            algo_pq: row.algo_pq,
+            activated: row.activated.to_rfc3339(),
+            retired: row.retired.map(|r| r.to_rfc3339()),
+        });
+    }
+
+    let response = crate::models::ResponseListBackupPublicKeys {
+        ok: true,
+        keys,
+    };
+    outbound.respond(wrapper.delivery_info, response).await
 }

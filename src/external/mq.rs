@@ -21,6 +21,8 @@ pub const QUEUE_BACKUP: &str = "backup";
 pub const REQUETE_USERAPPS_DEPLOYEES_V2: &str = "listeUserappsDeployeesV2";
 pub const REQUEST_DOMAIN_LIST: &str = "listeDomaines";
 pub const REQUETE_GET_CLEID_BACKUP_DOMAINE: &str = "getCleidBackupDomaine";
+pub const REQUETE_GET_BACKUP_PUBLIC_KEY: &str = "getBackupPublicKey";
+pub const REQUETE_LIST_BACKUP_PUBLIC_KEYS: &str = "listBackupPublicKeys";
 pub const REQUETE_CONFIGURATION_FILEHOSTS: &str = "getFilehostConfiguration";
 pub const REQUETE_GET_FILEHOSTS: &str = "getFilehosts";
 pub const REQUETE_GET_FILECONTROLERS: &str = "getFilecontrolers";
@@ -33,6 +35,7 @@ pub const REQUEST_CONFIGURATION_GET_PROPERTIES: &str = "requestConfigurationGetP
 
 // Commands
 pub const COMMANDE_SET_CLEID_BACKUP_DOMAINE: &str = "setCleidBackupDomaine";
+pub const COMMANDE_SET_BACKUP_PUBLIC_KEY: &str = "setBackupPublicKey";
 pub const COMMANDE_FILE_VISIT: &str = "fileVisit";
 pub const COMMANDE_CLAIM_AND_FILEHOST_VISITS_FOR_FUUIDS: &str = "claimAndFilehostVisits";
 pub const COMMANDE_FILEHOST_BATCH_TRANSFERS: &str = "batchTransfers";
@@ -80,6 +83,7 @@ pub const EVENEMENT_FILEHOST_EVENTDELETE: &str = "delete";
 pub const EVENEMENT_FICHE_PUBLIQUE: &str = "fichePublique";
 pub const EVENT_CONFIGURATION_FILE: &str = "configurationFile";
 pub const EVENT_KEYMASTER_CERTIFICATE: &str = "certMaitreDesCles";
+pub const EVENEMENT_BACKUP_PUBLIC_KEY_UPDATED: &str = "backupPublicKeyUpdated";
 
 
 pub fn init_queues(mq: &MessagingServiceImpl) -> Result<(), CommonError> {
@@ -117,6 +121,7 @@ pub fn init_queues(mq: &MessagingServiceImpl) -> Result<(), CommonError> {
                 ConfigRoutingExchange { routing_key: format!("requete.{}.{}", DOMAIN_NAME, REQUEST_SERVER_INSTANCES_V2), exchange: Securite::L3Protege },
                 ConfigRoutingExchange { routing_key: format!("requete.{}.{}", DOMAIN_NAME, REQUEST_SERVER_INSTANCE_CONFIGURATION), exchange: Securite::L3Protege },
                 ConfigRoutingExchange { routing_key: format!("requete.{}.{}", DOMAIN_NAME, REQUETE_GET_CLEID_BACKUP_DOMAINE), exchange: Securite::L3Protege },
+                ConfigRoutingExchange { routing_key: format!("requete.{}.{}", DOMAIN_NAME, REQUETE_GET_BACKUP_PUBLIC_KEY), exchange: Securite::L3Protege },
                 ConfigRoutingExchange { routing_key: format!("requete.{}.{}", DOMAIN_NAME, REQUETE_CONFIGURATION_FILEHOSTS), exchange: Securite::L3Protege },
                 ConfigRoutingExchange { routing_key: format!("requete.{}.{}", DOMAIN_NAME, REQUEST_FILEHOSTS_FOR_FUUIDS), exchange: Securite::L3Protege },
                 ConfigRoutingExchange { routing_key: format!("requete.{}.{}", DOMAIN_NAME, REQUEST_CONFIGURATION_GET_FILES), exchange: Securite::L3Protege },
@@ -130,6 +135,7 @@ pub fn init_queues(mq: &MessagingServiceImpl) -> Result<(), CommonError> {
                 ConfigRoutingExchange { routing_key: format!("requete.{}.{}", DOMAIN_NAME, REQUETE_GET_FILECONTROLERS), exchange: Securite::L1Public },
                 ConfigRoutingExchange { routing_key: format!("requete.{}.{}", DOMAIN_NAME, REQUETE_GET_FILEHOST_FOR_INSTANCE), exchange: Securite::L1Public },
                 ConfigRoutingExchange { routing_key: format!("requete.{}.{}", DOMAIN_NAME, REQUETE_GET_DOMAINS_BACKUP_VERSIONS), exchange: Securite::L1Public },
+                ConfigRoutingExchange { routing_key: format!("requete.{}.{}", DOMAIN_NAME, REQUETE_LIST_BACKUP_PUBLIC_KEYS), exchange: Securite::L1Public },
                 ConfigRoutingExchange { routing_key: format!("requete.{}.{}", DOMAIN_NAME, REQUEST_CONFIGURATION_GET_PROPERTIES), exchange: Securite::L1Public },
             ],
             ttl: Some(QUEUE_TTL_DEFAULT),
@@ -142,6 +148,7 @@ pub fn init_queues(mq: &MessagingServiceImpl) -> Result<(), CommonError> {
             queue_name: Some(format!("{}/{}", DOMAIN_NAME, QUEUE_VOLATILES)),
             routing_keys: vec![
                 ConfigRoutingExchange { routing_key: format!("commande.{}.{}", DOMAIN_NAME, COMMANDE_SET_CLEID_BACKUP_DOMAINE), exchange: Securite::L3Protege },
+                ConfigRoutingExchange { routing_key: format!("commande.{}.{}", DOMAIN_NAME, COMMANDE_SET_BACKUP_PUBLIC_KEY), exchange: Securite::L3Protege },
                 ConfigRoutingExchange { routing_key: format!("commande.{}.{}", DOMAIN_NAME, COMMANDE_CLAIM_AND_FILEHOST_VISITS_FOR_FUUIDS), exchange: Securite::L3Protege },
                 ConfigRoutingExchange { routing_key: format!("commande.{}.{}", DOMAIN_NAME, COMMANDE_FILEHOST_RESET_VISITS_CLAIMS), exchange: Securite::L3Protege },
                 ConfigRoutingExchange { routing_key: format!("commande.{}.{}", DOMAIN_NAME, COMMANDE_FILEHOST_RESET_TRANSFERS), exchange: Securite::L3Protege },
@@ -153,6 +160,7 @@ pub fn init_queues(mq: &MessagingServiceImpl) -> Result<(), CommonError> {
                 // Events
                 ConfigRoutingExchange { routing_key: format!("evenement.{}.{}", DOMAIN_KEYMASTER, EVENT_KEYMASTER_CERTIFICATE), exchange: Securite::L1Public },
                 ConfigRoutingExchange { routing_key: format!("evenement.*.{}", BACKUP_EVENEMENT_MAJ), exchange: Securite::L1Public },
+                ConfigRoutingExchange { routing_key: format!("evenement.*.{}", EVENEMENT_BACKUP_PUBLIC_KEY_UPDATED), exchange: Securite::L3Protege },
             ],
             ttl: Some(QUEUE_TTL_DEFAULT),
             durable: true,

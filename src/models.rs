@@ -614,3 +614,66 @@ pub struct ConfigurationFileEvent {
     pub filename: String,
     pub event: Option<String>,
 }
+
+// ============================================================
+// Backup Public Key Distribution (PQC)
+// ============================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupPublicKeyRow {
+    /// Algorithm for classical KEM: "x448"
+    pub algo_classical: String,
+    /// Algorithm for PQ KEM: "mlkem-1024" etc.
+    pub algo_pq: String,
+    /// Classical public key (base64url encoded)
+    pub pub_key_classical: String,
+    /// PQ public key (base64url encoded)
+    pub pub_key_pq: String,
+    /// Backup key identifier (computed from pub_key)
+    pub backup_key_id: String,
+    /// When this key was activated
+    #[serde(with = "FromChrono04DateTime")]
+    pub activated: DateTime<Utc>,
+    /// When this key was retired (null if active)
+    #[serde(default, with = "option_chrono_04_datetime")]
+    pub retired: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize)]
+pub struct ResponseBackupPublicKey {
+    pub ok: bool,
+    pub backup_key_id: String,
+    pub algo_classical: String,
+    pub algo_pq: String,
+    pub pub_key_classical: String,
+    pub pub_key_pq: String,
+    pub activated: String,
+    pub retired: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct ResponseListBackupPublicKeys {
+    pub ok: bool,
+    pub keys: Vec<ListBackupPublicKeyItem>,
+}
+
+#[derive(Serialize)]
+pub struct ListBackupPublicKeyItem {
+    pub backup_key_id: String,
+    pub algo_classical: String,
+    pub algo_pq: String,
+    pub activated: String,
+    pub retired: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct CommandSetBackupPublicKey {
+    pub algo_classical: String,
+    pub algo_pq: String,
+    pub pub_key_classical: String,
+    pub pub_key_pq: String,
+    #[serde(default)]
+    pub activated: Option<String>,
+    #[serde(default)]
+    pub retire: Option<bool>,
+}
