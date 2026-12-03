@@ -25,6 +25,7 @@ services:
       - MG_MQ_PORT=${MQ_PORT:-5673}
       - MG_MONGO_HOST=mongo
       - KEYFILE=/run/secrets/key_cert.pem
+      - X25519KEYFILE=/run/secrets/xkey.pem
       - CAFILE=/run/secrets/millegrille.cert.pem
       - MG_REDIS_URL=rediss://client_rust@redis:6379#insecure
       - MG_REDIS_PASSWORD_FILE=/run/secrets/redis.txt
@@ -45,6 +46,8 @@ services:
     secrets:
       - source: core_topology
         target: key_cert.pem
+      - source: core_topology_xkey
+        target: xkey.pem
       - source: passwd_redis
         target: redis.txt
     networks:
@@ -57,5 +60,7 @@ configs:
 secrets:
   core_topology:
     file: ${MILLEGRILLES_ROOT}/secrets/coretopology.pem
+  core_topology_xkey:
+    file: ${MILLEGRILLES_ROOT}/secrets/coretopology.xkey.pem
   passwd_redis:
     file: ${MILLEGRILLES_ROOT}/secrets/redis.txt
