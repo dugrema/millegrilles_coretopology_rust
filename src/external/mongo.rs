@@ -22,6 +22,7 @@ pub const COLLECTION_INSTANCE_STATUS_V2: &str = "CoreTopologie/instances/statusV
 pub const COLLECTION_INSTANCE_CONFIGURATION: &str = "CoreTopologie/instances/configuration";
 pub const COLLECTION_CONFIGURATION_FILES: &str = "CoreTopologie/configuration/files";
 pub const COLLECTION_CONFIGURATION_PROPERTIES: &str = "CoreTopologie/configuration/properties";
+pub const COLLECTION_BACKUP_KEYS: &str = "CoreTopologie/backup_keys";
 
 pub const INDEX_DOMAINE: &str = "domaine";
 

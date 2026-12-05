@@ -825,7 +825,7 @@ async fn request_get_backup_public_key<M>(
     }
 
     let collection = mongo.get_collection_typed::<crate::models::BackupPublicKeyRow>(
-        "backup_keys"
+        COLLECTION_BACKUP_KEYS
     )?;
 
     // Find the active (non-retired) backup key. A null match covers both
@@ -865,7 +865,7 @@ async fn request_list_backup_public_keys<M>(
     }
 
     let collection = mongo.get_collection_typed::<crate::models::BackupPublicKeyRow>(
-        "backup_keys"
+        COLLECTION_BACKUP_KEYS
     )?;
 
     let mut cursor = collection.find(doc!{}).sort(doc!{"activated": -1}).await?;
