@@ -729,7 +729,9 @@ async fn request_configuration_get_properties<M>(
     }
 
     // Get the decryption key
-    let key = match outbound.get_keys(DOMAIN_NAME, vec![file.key_id.clone()], None).await {
+    // structfix D-033: get_keys(domain, key_ids) — le 3e parametre (inclure_signature)
+    // est supprime (champ `signature` obsolete, retire des structs fil).
+    let key = match outbound.get_keys(DOMAIN_NAME, vec![file.key_id.clone()]).await {
         Ok(mut keys) => match keys.pop() {
             Some(key) => key,
             None => return outbound.respond(wrapper.delivery_info, ErrorMessage::err_code(404, "Decryption key not found")).await
